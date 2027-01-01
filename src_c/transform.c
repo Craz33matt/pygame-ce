@@ -3411,8 +3411,9 @@ average_color(SDL_Surface *surf, PG_PixelFormat *format, int x, int y,
 {
     Uint32 color, rmask, gmask, bmask, amask;
     Uint8 *pixels;
-    unsigned int rtot, gtot, btot, atot, size, rshift, gshift, bshift, ashift,
-        alpha;
+    /* 64 bit, because these are sums over every pixel in the area */
+    Uint64 rtot, gtot, btot, atot, size;
+    unsigned int rshift, gshift, bshift, ashift, alpha;
     unsigned int rloss, gloss, bloss, aloss;
     int row, col, width_and_x, height_and_y;
 
@@ -3430,23 +3431,25 @@ average_color(SDL_Surface *surf, PG_PixelFormat *format, int x, int y,
     aloss = PG_FORMAT_A_LOSS(format);
     rtot = gtot = btot = atot = 0;
 
-    /* make sure the area specified is within the Surface */
-    if ((x + width) > surf->w) {
-        width = surf->w - x;
-    }
-    if ((y + height) > surf->h) {
-        height = surf->h - y;
-    }
-    if (x < 0) {
-        width -= (-x);
-        x = 0;
-    }
-    if (y < 0) {
-        height -= (-y);
-        y = 0;
+    /* make sure the area specified is within the Surface. The ends are 64 bit,
+     * because x + width can be too large for an int. */
+    Sint64 right = MIN((Sint64)x + width, surf->w);
+    Sint64 bottom = MIN((Sint64)y + height, surf->h);
+    x = MAX(x, 0);
+    y = MAX(y, 0);
+    width = (int)MAX(right - x, 0);
+    height = (int)MAX(bottom - y, 0);
+
+    size = (Uint64)width * height;
+    if (size == 0) {
+        /* No pixels to average, and a size of 0 can't be divided by */
+        *r = 0;
+        *g = 0;
+        *b = 0;
+        *a = 0;
+        return;
     }
 
-    size = width * height;
     width_and_x = width + x;
     height_and_y = height + y;
 
@@ -3642,6 +3645,7 @@ surf_average_color(PyObject *self, PyObject *args, PyObject *kwargs)
     }
     else {
         if (!(rect = pgRect_FromObject(rectobj, &temp))) {
+            pgSurface_Unlock(surfobj);
             return RAISE(PyExc_TypeError, "Rect argument is invalid");
         }
         x = rect->x;
@@ -3652,6 +3656,7 @@ surf_average_color(PyObject *self, PyObject *args, PyObject *kwargs)
 
     PG_PixelFormat *surf_format = PG_GetSurfaceFormat(surf);
     if (surf_format == NULL) {
+        pgSurface_Unlock(surfobj);
         return RAISE(pgExc_SDLError, SDL_GetError());
     }
 

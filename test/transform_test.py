@@ -1501,6 +1501,68 @@ class TransformModuleTest(unittest.TestCase):
                 )
                 self.assertEqual(avg_color, (0, 100, 200, 0))
 
+    def test_average_color_large_surface(self):
+        """Ensures the color sums don't overflow on large surfaces."""
+        white = (255, 255, 255, 255)
+
+        # 300 * 300 pixels * 255 (color) * 255 (alpha) is more than 2 ** 32
+        surf = pygame.Surface((300, 300), pygame.SRCALPHA, 32)
+        surf.fill(white)
+        self.assertEqual(
+            pygame.transform.average_color(surf, consider_alpha=True), white
+        )
+
+        # 4200 * 4200 pixels * 255 (color) is more than 2 ** 32
+        surf = pygame.Surface((4200, 4200), depth=24)
+        surf.fill(white)
+        self.assertEqual(pygame.transform.average_color(surf)[:3], white[:3])
+
+    def test_average_color_area_partly_outside(self):
+        """Ensures only the part of the area inside the surface is averaged."""
+        surf = pygame.Surface((10, 10))
+        surf.fill("red")
+        surf.fill("blue", (5, 5, 5, 5))
+
+        for rect, expected in (
+            ((5, 5, 100, 100), (0, 0, 255)),
+            ((5, 5, 2**31 - 1, 2**31 - 1), (0, 0, 255)),
+            ((-5, -5, 10, 10), (255, 0, 0)),
+            ((-5, 5, 20, 5), (127, 0, 127)),
+        ):
+            with self.subTest(rect=rect):
+                self.assertEqual(
+                    pygame.transform.average_color(surf, rect)[:3], expected
+                )
+
+    def test_average_color_empty_area(self):
+        """Ensures an area without pixels doesn't cause a division by zero."""
+        surf = pygame.Surface((10, 10))
+        surf.fill("white")
+
+        for rect in (
+            (0, 0, 0, 0),
+            (10, 0, 5, 5),
+            (0, 10, 5, 5),
+            (-5, 0, 5, 5),
+            (20, 20, 3, 3),
+            (-9, -9, 3, 3),
+        ):
+            for consider_alpha in (False, True):
+                with self.subTest(rect=rect, consider_alpha=consider_alpha):
+                    self.assertEqual(
+                        pygame.transform.average_color(surf, rect, consider_alpha),
+                        (0, 0, 0, 0),
+                    )
+
+    def test_average_color_invalid_rect_unlocks(self):
+        """Ensures the surface isn't left locked after an invalid rect."""
+        surf = pygame.Surface((10, 10))
+
+        with self.assertRaises(TypeError):
+            pygame.transform.average_color(surf, "not a rect")
+
+        self.assertFalse(surf.get_locked())
+
     def test_average_color_considering_alpha_all_pixels_opaque(self):
         """ """
         s = pygame.Surface((32, 32), pygame.SRCALPHA, 32)
